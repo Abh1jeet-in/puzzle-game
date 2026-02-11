@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Jigsaw Puzzle 💖</title>
+  <style>
+    body {
+      margin: 0;
+      height: 100vh;
+      font-family: system-ui, sans-serif;
+      background: linear-gradient(135deg, #ff3366, #ff6699);
+      color: white;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overflow: hidden;
+    }
+    h1 { margin: 12px 0 8px; font-size: clamp(1.8rem, 5vw, 3.2rem); text-shadow: 0 2px 10px rgba(0,0,0,0.4); }
+    #ui {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin: 10px 0;
+      align-items: center;
+    }
+    button, select, label {
+      padding: 10px 20px;
+      font-size: 1.1rem;
+      border: none;
+      border-radius: 30px;
+      background: rgba(255,255,255,0.25);
+      color: white;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+    }
+    button:hover, select:hover, label:hover { background: rgba(255,255,255,0.4); }
+    #fileInput { display: none; }
+    #game-container {
+      position: relative;
+      width: 90vmin;
+      height: 90vmin;
+      max-width: 720px;
+      max-height: 720px;
+      background: rgba(0,0,0,0.18);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+    }
+    canvas { width: 100%; height: 100%; touch-action: none; }
+    #timer { font-size: 1.5rem; font-weight: bold; min-width: 110px; text-align: center; }
+    #status { font-size: 1.1rem; opacity: 0.95; min-height: 1.5em; margin: 8px 0; }
+    #qr-screen {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 80vh;
+      text-align: center;
+    }
+    #qr-screen img {
+      max-width: 80%;
+      max-height: 60vh;
+      border-radius: 16px;
+      box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+      margin: 20px 0;
+    }
+    #qr-screen h2 {
+      margin: 0 0 16px;
+      font-size: 2rem;
+    }
+  </style>
+</head>
+<body>
+
+<h1>Jigsaw Puzzle 💖</h1>
+
+<div id="ui">
+  <label for="fileInput">Choose Photo 📸</label>
+  <input type="file" id="fileInput" accept="image/*">
+
+  <select id="difficulty">
+    <option value="3">Easy (3×3)</option>
+    <option value="5" selected>Medium (5×5)</option>
+    <option value="7">Hard (7×7)</option>
+  </select>
+
+  <button id="startBtn" disabled>New Puzzle</button>
+  <div id="timer">00:00</div>
+</div>
+
+<div id="status">Choose a photo to start</div>
+
+<div id="game-container">
+  <canvas id="c"></canvas>
+</div>
+
+<div id="qr-screen">
+  <h2>Next Page</h2>
+  <img id="qrImage" src="my-qr.png" alt="QR Code">
+  <p style="margin-top:16px; max-width:80%;">Scan this QR code to continue</p>
+</div>
+
+<audio id="bgMusic" loop>
+  <source src="music.mp3" type="audio/mpeg">
+  Your browser does not support the audio element.
+</audio>
+
+<script>
+// ────────────────────────────────────────────────
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const startBtn = document.getElementById('startBtn');
+const diffSelect = document.getElementById('difficulty');
+const fileInput = document.getElementById('fileInput');
+const timerEl = document.getElementById('timer');
+const statusEl = document.getElementById('status');
+const bgMusic = document.getElementById('bgMusic');
+const qrScreen = document.getElementById('qr-screen');
+const gameContainer = document.getElementById('game-container');
+
+let img = new Image();
+let pieces = [];
+let selectedPiece = null;
+let timerInterval = null;
+let seconds = 0;
+let cols = 5, rows = 5;
+let pieceW, pieceH;
+let solved = false;
+let currentImageLoaded = false;
+let showFullImage = false;
+let showQR = false;
+
+const hearts = [];
+
+bgMusic.volume = 0.25;
+bgMusic.loop = true;
+
+function resizeCanvas() {
+  const size = Math.min(window.innerWidth * 0.9, window.innerHeight * 0.72, 720);
+  canvas.width = size;
+  canvas.height = size;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+function drawPieceRect(x, y, w, h) {
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.closePath();
+}
+
+function createPieces() {
+  pieces = [];
+  const canvasSize = canvas.width;
+  let cropX = 0, cropY = 0, cropW = img.width, cropH = img.height;
+
+  if (img.width > img.height) {
+    cropW = img.height;
+    cropX = (img.width - cropW) / 2;
+  } else if (img.height > img.width) {
+    cropH = img.width;
+    cropY = (img.height - cropH) / 2;
+  }
+
+  pieceW = canvasSize / cols;
+  pieceH = canvasSize / rows;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      pieces.push({
+        homeX: c * pieceW,
+        homeY: r * pieceH,
+        dx: Math.random() * (canvas.width - pieceW),
+        dy: Math.random() * (canvas.height - pieceH),
+        row: r,
+        col: c,
+        sx: cropX + c * (cropW / cols),
+        sy: cropY + r * (cropH / rows),
+        sw: cropW / cols,
+        sh: cropH / rows,
+        correct: false
+      });
+    }
+  }
+
+  showFullImage = false;
+  showQR = false;
+  qrScreen.style.display = 'none';
+  gameContainer.style.display = 'block';
+  allowSnapping = false;
+  setTimeout(() => { allowSnapping = true; }, 1200);
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (showQR) {
+    // nothing on canvas – QR is in HTML
+  } else if (showFullImage) {
+    const aspect = img.width / img.height;
+    let drawW = canvas.width, drawH = canvas.height, dx = 0, dy = 0;
+
+    if (aspect > 1) {
+      drawH = canvas.width / aspect;
+      dy = (canvas.height - drawH) / 2;
+    } else {
+      drawW = canvas.height * aspect;
+      dx = (canvas.width - drawW) / 2;
+    }
+
+    ctx.drawImage(img, 0, 0, img.width, img.height, dx, dy, drawW, drawH);
+  } else {
+    // puzzle
+    ctx.strokeStyle = "rgba(255,255,255,0.15)";
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i <= rows; i++) {
+      const yy = i * pieceH;
+      ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(canvas.width, yy); ctx.stroke();
+    }
+    for (let j = 0; j <= cols; j++) {
+      const xx = j * pieceW;
+      ctx.beginPath(); ctx.moveTo(xx, 0); ctx.lineTo(xx, canvas.height); ctx.stroke();
+    }
+
+    pieces.forEach(p => {
+      ctx.save();
+      drawPieceRect(p.dx, p.dy, pieceW, pieceH);
+      ctx.clip();
+      ctx.drawImage(img, p.sx, p.sy, p.sw, p.sh, p.dx, p.dy, pieceW, pieceH);
+      ctx.restore();
+
+      const dist = Math.hypot(p.dx - p.homeX, p.dy - p.homeY);
+      if (dist < 45 && !p.correct) {
+        ctx.save();
+        drawPieceRect(p.dx, p.dy, pieceW, pieceH);
+        ctx.strokeStyle = "rgba(255,100,140,0.7)";
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+
+    if (allowSnapping) {
+      pieces.forEach(p => {
+        if (Math.hypot(p.dx - p.homeX, p.dy - p.homeY) < 32) {
+          p.dx = p.homeX;
+          p.dy = p.homeY;
+          p.correct = true;
+        }
+      });
+    }
+
+    if (!solved && pieces.every(p => p.correct)) {
+      solved = true;
+      clearInterval(timerInterval);
+      statusEl.textContent = "You did it! 💕";
+      setTimeout(() => {
+        showFullImage = true;
+        statusEl.textContent = "Here's your beautiful photo! ✨";
+        // Show Next Page button after full image appears
+        setTimeout(() => {
+          const nextBtn = document.createElement('button');
+          nextBtn.textContent = 'Next Page →';
+          nextBtn.style.padding = '14px 28px';
+          nextBtn.style.fontSize = '1.3rem';
+          nextBtn.onclick = () => {
+            showQR = true;
+            showFullImage = false;
+            gameContainer.style.display = 'none';
+            qrScreen.style.display = 'flex';
+            statusEl.textContent = '';
+          };
+          document.getElementById('ui').appendChild(nextBtn);
+        }, 1800);
+      }, 1400);
+      setTimeout(launchHeartConfetti, 300);
+    }
+  }
+
+  drawConfetti();
+  requestAnimationFrame(draw);
+}
+
+// ─── Confetti & other functions remain the same ────
+// (copy the rest of the script from your previous working version: createHeart, drawConfetti, getPos, hitTest, event listeners, startTimer, startGame, fileInput listener)
+
+function createHeart() {
+  return {
+    x: Math.random() * canvas.width * 0.6 + canvas.width * 0.2,
+    y: canvas.height * 0.96,
+    vx: (Math.random() - 0.5) * 6,
+    vy: -(Math.random() * 11 + 8),
+    scale: Math.random() * 0.7 + 0.35,
+    rot: Math.random() * Math.PI * 2,
+    rotSpeed: (Math.random() - 0.5) * 0.2,
+    life: 220
+  };
+}
+
+function launchHeartConfetti() {
+  for (let i = 0; i < 110; i++) hearts.push(createHeart());
+}
+
+function drawConfetti() {
+  for (let i = hearts.length - 1; i >= 0; i--) {
+    const h = hearts[i];
+    h.x += h.vx; h.y += h.vy; h.vy += 0.22; h.rot += h.rotSpeed; h.life--;
+    if (h.life <= 0) { hearts.splice(i, 1); continue; }
+
+    ctx.save();
+    ctx.translate(h.x, h.y);
+    ctx.rotate(h.rot);
+    ctx.scale(h.scale, h.scale);
+    ctx.fillStyle = `hsla(345, 95%, 65%, ${h.life / 220})`;
+    ctx.beginPath();
+    ctx.moveTo(0, -14);
+    ctx.bezierCurveTo(-12, -26, -28, -12, -16, 10);
+    ctx.bezierCurveTo(-8, 22, 8, 22, 16, 10);
+    ctx.bezierCurveTo(28, -12, 12, -26, 0, -14);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+let isDragging = false;
+let allowSnapping = false;
+
+function getPos(e) {
+  const r = canvas.getBoundingClientRect();
+  const cx = e.touches ? e.touches[0].clientX : e.clientX;
+  const cy = e.touches ? e.touches[0].clientY : e.clientY;
+  return { x: cx - r.left, y: cy - r.top };
+}
+
+function hitTest(x, y) {
+  for (let i = pieces.length - 1; i >= 0; i--) {
+    const p = pieces[i];
+    ctx.save();
+    drawPieceRect(p.dx, p.dy, pieceW, pieceH);
+    if (ctx.isPointInPath(x, y)) {
+      ctx.restore();
+      return p;
+    }
+    ctx.restore();
+  }
+  return null;
+}
+
+canvas.addEventListener('pointerdown', e => {
+  if (solved || showFullImage || showQR || !currentImageLoaded) return;
+  const pos = getPos(e);
+  selectedPiece = hitTest(pos.x, pos.y);
+  if (selectedPiece) {
+    pieces.splice(pieces.indexOf(selectedPiece), 1);
+    pieces.push(selectedPiece);
+    isDragging = true;
+    allowSnapping = true;
+  }
+});
+
+canvas.addEventListener('pointermove', e => {
+  if (!isDragging || !selectedPiece) return;
+  e.preventDefault();
+  const pos = getPos(e);
+  selectedPiece.dx = pos.x - pieceW / 2;
+  selectedPiece.dy = pos.y - pieceH / 2;
+});
+
+canvas.addEventListener('pointerup', () => { isDragging = false; selectedPiece = null; });
+canvas.addEventListener('touchstart', e => e.preventDefault(), {passive: false});
+canvas.addEventListener('touchmove', e => e.preventDefault(), {passive: false});
+
+function startTimer() {
+  clearInterval(timerInterval);
+  seconds = 0;
+  timerEl.textContent = "00:00";
+  timerInterval = setInterval(() => {
+    seconds++;
+    const m = String(Math.floor(seconds / 60)).padStart(2,'0');
+    const s = String(seconds % 60).padStart(2,'0');
+    timerEl.textContent = `${m}:${s}`;
+  }, 1000);
+}
+
+function startGame() {
+  if (!img.complete || !currentImageLoaded) return;
+  solved = false;
+  showFullImage = false;
+  showQR = false;
+  hearts.length = 0;
+  statusEl.textContent = "";
+  qrScreen.style.display = 'none';
+  gameContainer.style.display = 'block';
+
+  const d = parseInt(diffSelect.value);
+  cols = d; rows = d;
+
+  createPieces();
+  startTimer();
+
+  bgMusic.currentTime = 0;
+  bgMusic.play().catch(err => console.log("Play prevented:", err));
+}
+
+fileInput.addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  statusEl.textContent = "Loading...";
+
+  const reader = new FileReader();
+  reader.onload = ev => {
+    img.onload = () => {
+      currentImageLoaded = true;
+      statusEl.textContent = "Ready! Click New Puzzle";
+      startBtn.disabled = false;
+    };
+    img.onerror = () => statusEl.textContent = "Image failed to load — try another";
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+startBtn.onclick = startGame;
+
+draw();
+</script>
+</body>
+</html>
